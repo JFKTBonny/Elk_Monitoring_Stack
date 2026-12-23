@@ -7,12 +7,25 @@ metadata:
     app: filebeat
 data:
   filebeat.yml: |-
-    filebeat.config:
-      prospectors:
-        path: ${path.config}/prospectors.d/*.yml
-        reload.enabled: false
-      modules:
-        path: ${path.config}/modules.d/*.yml
-        reload.enabled: false
+    filebeat.inputs:
+      - type: filestream
+        id: kubernetes-container-logs
+        paths:
+          - /var/log/containers/*.log
+        prospector.scanner.symlinks: true
+        # Skip the shippers' own logs, so an error there can't feed itself.
+        prospector.scanner.exclude_files: ['/(filebeat|logstash-dep)-[^/]*_elk-stack_']
+        parsers:
+          - container: ~
+        processors:
+          - add_kubernetes_metadata:
+              host: ${NODE_NAME}
+              matchers:
+                - logs_path:
+                    logs_path: /var/log/containers/
     output.logstash:
       hosts: ['logstash-svc:5044']
+      ssl.certificate_authorities: ['/etc/filebeat-certs/ca.crt']
+      # Reconnect regularly, so load spreads over all Logstash replicas.
+      ttl: 60s
+      pipelining: 0

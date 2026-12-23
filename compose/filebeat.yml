@@ -1,0 +1,21 @@
+filebeat.inputs:
+  - type: filestream
+    id: docker-container-logs
+    paths:
+      - /var/lib/docker/containers/*/*-json.log
+    parsers:
+      - container: ~
+
+processors:
+  - add_docker_metadata:
+      host: "unix:///var/run/docker.sock"
+  # Skip the shippers' own logs, so an error there can't feed itself.
+  - drop_event:
+      when:
+        or:
+          - contains: {container.image.name: "beats/filebeat"}
+          - contains: {container.image.name: "logstash/logstash"}
+
+output.logstash:
+  hosts: ["logstash:5044"]
+  ssl.certificate_authorities: ["/etc/filebeat-certs/ca.crt"]

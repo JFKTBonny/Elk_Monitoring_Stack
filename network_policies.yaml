@@ -1,0 +1,69 @@
+# Only the listed traffic may enter pods in this namespace.
+# Requires a CNI that enforces NetworkPolicy (Calico, Cilium, ...).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: elk-stack
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: elasticsearch
+  namespace: elk-stack
+spec:
+  podSelector:
+    matchLabels:
+      app: elasticsearch-logging
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values: [kibana, logstash, elasticsearch-setup]
+      ports:
+        - port: 9200
+    - from:
+        - podSelector:
+            matchLabels:
+              app: elasticsearch-logging
+      ports:
+        - port: 9300
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: logstash
+  namespace: elk-stack
+spec:
+  podSelector:
+    matchLabels:
+      app: logstash
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: filebeat
+      ports:
+        - port: 5044
+---
+# Kibana requires a login; narrow "from" to your gateway once you have one.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kibana
+  namespace: elk-stack
+spec:
+  podSelector:
+    matchLabels:
+      app: kibana
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - port: 5601

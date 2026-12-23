@@ -5,3 +5,4 @@ metadata:
   namespace: elk-stack
   labels:
     app: elasticsearch-logging
+automountServiceAccountToken: false

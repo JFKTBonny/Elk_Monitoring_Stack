@@ -1,0 +1,23 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - network_policies.yaml
+  - elk/elk_sa.yaml
+  - elk/elk_service.yaml
+  - elk/elk_statefulset.yaml
+  - elk/elk_pdb.yaml
+  - elk/elk_setup_cm.yaml
+  - elk/elk_setup_job.yaml
+  - filebeat/filebeat_ClusterRole.yaml
+  - filebeat/filebeat_ClusterRoleBinding.yaml
+  - filebeat/filebeat_Daemonset.yaml
+  - filebeat/filebeat_config_cm.yaml
+  - filebeat/filebeat_sa.yaml
+  - kibana/kibana_Deployment.yaml
+  - kibana/kibana_pdb.yaml
+  - kibana/kibana_service.yaml
+  - logstash/logstash_cm.yaml
+  - logstash/logstash_deployment.yaml
+  - logstash/logstash_pdb.yaml
+  - logstash/logstash_service.yaml

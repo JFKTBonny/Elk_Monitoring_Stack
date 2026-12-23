@@ -1,17 +1,32 @@
-kind: Service
+# Client traffic (Kibana, Logstash)
 apiVersion: v1
+kind: Service
 metadata:
   name: elasticsearch
   namespace: elk-stack
   labels:
     app: elasticsearch-logging
 spec:
+  type: ClusterIP
   selector:
     app: elasticsearch-logging
-  type: NodePort
   ports:
     - port: 9200
-      nodePort: 32520
       name: rest
+---
+# Stable per-pod DNS names, used by the nodes to find each other
+apiVersion: v1
+kind: Service
+metadata:
+  name: elasticsearch-headless
+  namespace: elk-stack
+  labels:
+    app: elasticsearch-logging
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app: elasticsearch-logging
+  ports:
     - port: 9300
       name: inter-node

@@ -1,0 +1,61 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: elasticsearch-setup
+  namespace: elk-stack
+spec:
+  backoffLimit: 10
+  # Removed after it finishes, so the next "kubectl apply" runs it again.
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        app: elasticsearch-setup
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+      - name: setup
+        image: docker.elastic.co/elasticsearch/elasticsearch:8.19.27
+        command: ["bash", "/setup/setup.sh"]
+        securityContext:
+          runAsUser: 1000
+          runAsNonRoot: true
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: [ALL]
+        resources:
+          requests:
+            cpu: 50m
+            memory: 64Mi
+          limits:
+            memory: 256Mi
+        env:
+          - name: ELASTIC_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: elk-credentials
+                key: elastic
+          - name: KIBANA_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: elk-credentials
+                key: kibana_system
+          - name: LOGSTASH_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: elk-credentials
+                key: logstash_writer
+        volumeMounts:
+        - name: setup
+          mountPath: /setup
+        - name: ca
+          mountPath: /certs
+      volumes:
+      - name: setup
+        configMap:
+          name: elasticsearch-setup
+      - name: ca
+        configMap:
+          name: elk-ca

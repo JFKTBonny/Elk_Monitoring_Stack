@@ -6,7 +6,7 @@ metadata:
   labels:
     app: kibana
 spec:
-  replicas: 1
+  replicas: 2
   selector:
     matchLabels:
       app: kibana
@@ -15,20 +15,74 @@ spec:
       labels:
         app: kibana
     spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: kibana
       containers:
       - name: kibana-dep
-        image: docker.elastic.co/kibana/kibana:7.14.1
+        image: docker.elastic.co/kibana/kibana:8.19.27
+        securityContext:
+          runAsUser: 1000
+          runAsNonRoot: true
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: [ALL]
         resources:
           requests:
-            cpu: 100m
-            memory: "512Mi"
+            cpu: 200m
+            memory: "1Gi"
           limits:
             cpu: 1000m
             memory: "2Gi"
         env:
-          - name: ELASTICSEARCH_URL
-            value: http://elasticsearch:9200
+          - name: ELASTICSEARCH_HOSTS
+            value: https://elasticsearch:9200
+          - name: ELASTICSEARCH_USERNAME
+            value: kibana_system
+          - name: ELASTICSEARCH_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: elk-credentials
+                key: kibana_system
+          - name: ELASTICSEARCH_SSL_CERTIFICATEAUTHORITIES
+            value: /usr/share/kibana/config/certs/ca.crt
+          # Shared by all replicas, so sessions and saved objects work on each.
+          - name: XPACK_SECURITY_ENCRYPTIONKEY
+            valueFrom:
+              secretKeyRef:
+                name: elk-credentials
+                key: kibana_security_key
+          - name: XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY
+            valueFrom:
+              secretKeyRef:
+                name: elk-credentials
+                key: kibana_saved_objects_key
+          - name: XPACK_REPORTING_ENCRYPTIONKEY
+            valueFrom:
+              secretKeyRef:
+                name: elk-credentials
+                key: kibana_reporting_key
         ports:
         - containerPort: 5601
           name: ui
           protocol: TCP
+        readinessProbe:
+          httpGet:
+            path: /api/status
+            port: ui
+          periodSeconds: 10
+          timeoutSeconds: 5
+        volumeMounts:
+        - name: ca
+          mountPath: /usr/share/kibana/config/certs
+          readOnly: true
+      volumes:
+      - name: ca
+        configMap:
+          name: elk-ca

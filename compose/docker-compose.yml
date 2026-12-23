@@ -1,0 +1,141 @@
+# Single-host alternative to the Kubernetes manifests.
+# Run ./create-secrets.sh once before "docker compose up -d".
+name: elk
+
+x-common: &common
+  restart: unless-stopped
+  networks: [elk]
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: {max-size: "10m", max-file: "3"}
+
+services:
+  elasticsearch:
+    <<: *common
+    image: docker.elastic.co/elasticsearch/elasticsearch:${STACK_VERSION:-8.19.27}
+    # The JVM heap is sized automatically to half of this limit.
+    mem_limit: ${ES_MEM_LIMIT:-2g}
+    stop_grace_period: 2m
+    environment:
+      cluster.name: elasticsearch-docker-logs
+      node.name: elasticsearch
+      discovery.type: single-node
+      ELASTIC_PASSWORD: ${ELASTIC_PASSWORD:?run ./create-secrets.sh first}
+      xpack.security.enabled: "true"
+      xpack.security.http.ssl.enabled: "true"
+      xpack.security.http.ssl.certificate: certs/tls.crt
+      xpack.security.http.ssl.key: certs/tls.key
+      xpack.security.http.ssl.certificate_authorities: certs/ca.crt
+      xpack.security.transport.ssl.enabled: "true"
+      xpack.security.transport.ssl.verification_mode: certificate
+      xpack.security.transport.ssl.certificate: certs/tls.crt
+      xpack.security.transport.ssl.key: certs/tls.key
+      xpack.security.transport.ssl.certificate_authorities: certs/ca.crt
+    volumes:
+      - es-data:/usr/share/elasticsearch/data
+      - ./certs/ca.crt:/usr/share/elasticsearch/config/certs/ca.crt:ro
+      - ./certs/elasticsearch.crt:/usr/share/elasticsearch/config/certs/tls.crt:ro
+      - ./certs/elasticsearch.key:/usr/share/elasticsearch/config/certs/tls.key:ro
+    healthcheck:
+      # Any HTTP answer over valid TLS counts, including "401 login required".
+      test: ["CMD-SHELL", "curl -s -o /dev/null --max-time 5 --cacert config/certs/ca.crt https://localhost:9200"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 60s
+
+  # Creates users, retention policy and index template, then exits.
+  setup:
+    <<: *common
+    image: docker.elastic.co/elasticsearch/elasticsearch:${STACK_VERSION:-8.19.27}
+    restart: "no"
+    mem_limit: 256m
+    entrypoint: ["bash", "/setup.sh"]
+    environment:
+      ELASTIC_PASSWORD: ${ELASTIC_PASSWORD}
+      KIBANA_PASSWORD: ${KIBANA_PASSWORD:?run ./create-secrets.sh first}
+      LOGSTASH_PASSWORD: ${LOGSTASH_PASSWORD:?run ./create-secrets.sh first}
+    volumes:
+      - ./setup.sh:/setup.sh:ro
+      - ./certs/ca.crt:/certs/ca.crt:ro
+    depends_on:
+      elasticsearch: {condition: service_healthy}
+
+  kibana:
+    <<: *common
+    image: docker.elastic.co/kibana/kibana:${STACK_VERSION:-8.19.27}
+    mem_limit: 2g
+    environment:
+      ELASTICSEARCH_HOSTS: https://elasticsearch:9200
+      ELASTICSEARCH_USERNAME: kibana_system
+      ELASTICSEARCH_PASSWORD: ${KIBANA_PASSWORD}
+      ELASTICSEARCH_SSL_CERTIFICATEAUTHORITIES: /usr/share/kibana/config/certs/ca.crt
+      XPACK_SECURITY_ENCRYPTIONKEY: ${KIBANA_SECURITY_KEY:?run ./create-secrets.sh first}
+      XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY: ${KIBANA_SAVED_OBJECTS_KEY:?run ./create-secrets.sh first}
+      XPACK_REPORTING_ENCRYPTIONKEY: ${KIBANA_REPORTING_KEY:?run ./create-secrets.sh first}
+    volumes:
+      - ./certs/ca.crt:/usr/share/kibana/config/certs/ca.crt:ro
+    ports:
+      # Plain HTTP, so only on this machine. Put a TLS reverse proxy in front to share it.
+      - "127.0.0.1:${KIBANA_PORT:-5601}:5601"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf -o /dev/null --max-time 5 http://localhost:5601/api/status"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 90s
+    depends_on:
+      setup: {condition: service_completed_successfully}
+
+  logstash:
+    <<: *common
+    image: docker.elastic.co/logstash/logstash:${STACK_VERSION:-8.19.27}
+    mem_limit: 1536m
+    stop_grace_period: 1m
+    environment:
+      LS_JAVA_OPTS: -Xms768m -Xmx768m
+      LOGSTASH_PASSWORD: ${LOGSTASH_PASSWORD}
+      # Buffer on disk, so events survive a restart.
+      QUEUE_TYPE: persisted
+      QUEUE_MAX_BYTES: 1gb
+      # The image turns this on by default, over plain HTTP.
+      XPACK_MONITORING_ENABLED: "false"
+    volumes:
+      - ./logstash.conf:/usr/share/logstash/pipeline/logstash.conf:ro
+      - ./certs/ca.crt:/usr/share/logstash/certs/ca.crt:ro
+      - ./certs/logstash.crt:/usr/share/logstash/certs/tls.crt:ro
+      - ./certs/logstash.key:/usr/share/logstash/certs/tls.key:ro
+      - logstash-data:/usr/share/logstash/data
+    healthcheck:
+      test: ["CMD", "bash", "-c", "curl -sf -o /dev/null --max-time 5 http://localhost:9600 && (exec 3<>/dev/tcp/127.0.0.1/5044)"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 90s
+    depends_on:
+      setup: {condition: service_completed_successfully}
+
+  filebeat:
+    <<: *common
+    image: docker.elastic.co/beats/filebeat:${STACK_VERSION:-8.19.27}
+    user: root
+    mem_limit: 512m
+    command: ["-e", "--strict.perms=false"]
+    volumes:
+      - ./filebeat.yml:/usr/share/filebeat/filebeat.yml:ro
+      - ./certs/ca.crt:/etc/filebeat-certs/ca.crt:ro
+      - filebeat-data:/usr/share/filebeat/data
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      # Used to look up container names and labels.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on:
+      logstash: {condition: service_healthy}
+
+networks:
+  elk:
+
+volumes:
+  es-data:
+  logstash-data:
+  filebeat-data:

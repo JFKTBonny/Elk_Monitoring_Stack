@@ -4,6 +4,7 @@ metadata:
   name: logstash-dep
   namespace: elk-stack
 spec:
+  replicas: 2
   selector:
     matchLabels:
       app: logstash
@@ -12,23 +13,69 @@ spec:
       labels:
         app: logstash
     spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        fsGroup: 1000
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: logstash
       containers:
         - name: logstash
-          image: docker.elastic.co/logstash/logstash:7.14.1
+          image: docker.elastic.co/logstash/logstash:8.19.27
+          securityContext:
+            runAsUser: 1000
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
           resources:
             limits:
               memory: "2Gi"
               cpu: "1000m"
             requests:
-              memory: "1Gi"
+              memory: "2Gi"
               cpu: "500m"
+          env:
+            - name: LS_JAVA_OPTS
+              value: "-Xms1g -Xmx1g"
+            - name: LOGSTASH_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: elk-credentials
+                  key: logstash_writer
           ports:
             - containerPort: 5044
+              name: beats
+            - containerPort: 9600
+              name: api
+          readinessProbe:
+            tcpSocket:
+              port: beats
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /
+              port: api
+            initialDelaySeconds: 120
+            periodSeconds: 30
+            timeoutSeconds: 5
           volumeMounts:
           - name: config-volume
-            mountPath: /usr/share/logstash/config
+            mountPath: /usr/share/logstash/config/logstash.yml
+            subPath: logstash.yml
           - name: logstash-pipeline-volume
             mountPath: /usr/share/logstash/pipeline
+          - name: certs
+            mountPath: /usr/share/logstash/certs
+            readOnly: true
+          - name: queue
+            mountPath: /usr/share/logstash/data
       volumes:
       - name: config-volume
         configMap:
@@ -42,3 +89,10 @@ spec:
           items:
             - key: logstash.conf
               path: logstash.conf
+      - name: certs
+        secret:
+          secretName: logstash-certs
+          defaultMode: 0440
+      - name: queue
+        emptyDir:
+          sizeLimit: 2Gi
